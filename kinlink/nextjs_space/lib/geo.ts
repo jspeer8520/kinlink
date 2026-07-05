@@ -1,0 +1,37 @@
+// Geospatial helpers. Uses the Haversine formula instead of PostGIS so the
+// app runs on any PostgreSQL instance.
+
+export function haversineMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371000 // earth radius in meters
+  const toRad = (d: number) => (d * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLng = toRad(lng2 - lng1)
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return R * c
+}
+
+export function isInsidePlace(
+  lat: number,
+  lng: number,
+  placeLat: number,
+  placeLng: number,
+  radiusMeters: number
+): boolean {
+  return haversineMeters(lat, lng, placeLat, placeLng) <= radiusMeters
+}
+
+export function formatDistance(meters: number): string {
+  if (meters < 1000) return `${Math.round(meters)} m`
+  return `${(meters / 1000).toFixed(1)} km`
+}

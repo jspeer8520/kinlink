@@ -1,0 +1,364 @@
+generator client {
+    provider = "prisma-client-js"
+    binaryTargets = ["native", "linux-musl-arm64-openssl-3.0.x"]
+    output = "/home/ubuntu/safe_circle/nextjs_space/node_modules/.prisma/client"
+}
+
+datasource db {
+    provider = "postgresql"
+    url      = env("DATABASE_URL")
+}
+
+// ===========================================================================
+// SafeCircle data model
+// Privacy-first family safety app. Designed so a future Admin/Privacy
+// Dashboard can share this same database (read-only audit via ConsentLog,
+// GeofenceEvent, SosEvent). Location data uses plain lat/lng floats so no
+// PostGIS extension is required; geofencing uses the Haversine formula in
+// the application layer.
+// ===========================================================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  // Optional: OAuth (Google) users are created by the adapter without a password.
+  password     String?
+  emailVerified DateTime?
+  image        String?
+  role         String   @default("user") // "user" | "admin"
+  // Privacy / battery preferences
+  lowImpactMode Boolean @default(false)
+  retentionDays Int     @default(1) // location history retention window
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships    Membership[]
+  locations      Location[]
+  createdCircles Circle[]        @relation("CircleCreator")
+  createdPlaces  Place[]         @relation("PlaceCreator")
+  geofenceEvents GeofenceEvent[]
+  sosEvents      SosEvent[]
+  checkIns       CheckIn[]
+  consentLogs    ConsentLog[]
+  subscription   Subscription?
+  notifications  Notification[]
+  // Layer A (Map & Location Engine)
+  savedPlaces    SavedPlace[]
+  pins           Pin[]
+  searchHistory  SearchHistory[]
+  geofences      Geofence[]
+  // NextAuth adapter relations (Google SSO / OAuth)
+  accounts       Account[]
+  sessions       Session[]
+
+  @@index([email])
+}
+
+// ---------------------------------------------------------------------------
+// NextAuth.js Prisma adapter models (required for Google SSO / OAuth).
+// ---------------------------------------------------------------------------
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Circle {
+  id          String   @id @default(cuid())
+  name        String
+  inviteCode  String   @unique
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy      User            @relation("CircleCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  memberships    Membership[]
+  places         Place[]
+  geofenceEvents GeofenceEvent[]
+  sosEvents      SosEvent[]
+  checkIns       CheckIn[]
+  consentLogs    ConsentLog[]
+  notifications  Notification[]
+
+  @@index([inviteCode])
+  @@index([createdById])
+}
+
+model Membership {
+  id            String   @id @default(cuid())
+  userId        String
+  circleId      String
+  role          String   @default("member") // "owner" | "member"
+  nickname      String?
+  sharingPaused Boolean  @default(false) // pause live location, no shaming
+  respectMode   Boolean  @default(false) // status-only sharing for dignity
+  // current self-reported status when respect mode is on
+  status        String?  // "safe" | "on_my_way" | "arrived" | null
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle @relation(fields: [circleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, circleId])
+  @@index([circleId])
+  @@index([userId])
+}
+
+model Location {
+  id        String   @id @default(cuid())
+  userId    String
+  lat       Float
+  lng       Float
+  accuracy  Float?
+  battery   Int? // 0-100
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Place {
+  id          String   @id @default(cuid())
+  circleId    String
+  createdById String
+  name        String
+  type        String   @default("custom") // "home" | "school" | "work" | "custom"
+  lat         Float
+  lng         Float
+  radius      Int      @default(150) // meters
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  circle    Circle          @relation(fields: [circleId], references: [id], onDelete: Cascade)
+  createdBy User            @relation("PlaceCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  events    GeofenceEvent[]
+
+  @@index([circleId])
+}
+
+model GeofenceEvent {
+  id        String   @id @default(cuid())
+  placeId   String
+  userId    String
+  circleId  String
+  type      String // "arrive" | "leave"
+  createdAt DateTime @default(now())
+
+  place  Place  @relation(fields: [placeId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle @relation(fields: [circleId], references: [id], onDelete: Cascade)
+
+  @@index([circleId, createdAt])
+  @@index([userId])
+}
+
+model SosEvent {
+  id         String    @id @default(cuid())
+  userId     String
+  circleId   String
+  lat        Float?
+  lng        Float?
+  status     String    @default("active") // "active" | "resolved"
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle @relation(fields: [circleId], references: [id], onDelete: Cascade)
+
+  @@index([circleId, createdAt])
+  @@index([userId])
+}
+
+model CheckIn {
+  id        String   @id @default(cuid())
+  userId    String
+  circleId  String
+  status    String   @default("safe") // "safe" | "on_my_way" | "arrived"
+  message   String?
+  lat       Float?
+  lng       Float?
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle @relation(fields: [circleId], references: [id], onDelete: Cascade)
+
+  @@index([circleId, createdAt])
+  @@index([userId])
+}
+
+// Transparency: every change to who-can-see-whom is logged here, immutable.
+model ConsentLog {
+  id        String   @id @default(cuid())
+  userId    String
+  circleId  String?
+  action    String // "joined" | "left" | "paused" | "resumed" | "respect_on" | "respect_off" | "sos" | "data_export" | "account_deleted"
+  detail    String?
+  createdAt DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle? @relation(fields: [circleId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+model Subscription {
+  id                   String    @id @default(cuid())
+  userId               String    @unique
+  plan                 String    @default("free") // "free" | "plus" | "family"
+  status               String    @default("active") // "active" | "canceled" | "past_due"
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  stripePriceId        String?
+  cancelAtPeriodEnd    Boolean   @default(false)
+  currentPeriodEnd     DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  circleId  String?
+  type      String // "arrive" | "leave" | "sos" | "checkin" | "join" | "pause" | "system"
+  title     String
+  body      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle Circle? @relation(fields: [circleId], references: [id], onDelete: SetNull)
+
+  @@index([userId, read, createdAt])
+}
+
+// ===========================================================================
+// LAYER A — MAP & LOCATION ENGINE
+// Standalone geospatial primitives exposed via the /api/map/* REST surface.
+// Decoupled from the family-safety domain so a future React Native client (or
+// a third-party consumer) can reuse the exact same engine with zero rewrites.
+// ===========================================================================
+
+// A user's saved / favorite place (from search or a dropped pin).
+model SavedPlace {
+  id         String   @id @default(cuid())
+  userId     String
+  label      String
+  address    String?
+  category   String?
+  lat        Float
+  lng        Float
+  providerId String?  // upstream provider place id (e.g. OSM node/way id)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// A dropped / draggable pin. Shareable via `shareId`.
+model Pin {
+  id        String   @id @default(cuid())
+  userId    String
+  shareId   String   @unique @default(cuid()) // public, unguessable share token
+  label     String   @default("Dropped pin")
+  color     String   @default("#0d9488")
+  icon      String   @default("pin")
+  address   String?
+  lat       Float
+  lng       Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([shareId])
+}
+
+// Recent search queries per user (privacy: auto-pruned to a small window).
+model SearchHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  query     String
+  lat       Float?
+  lng       Float?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// Engine-level geofence (circular or polygon) with optional outbound webhook.
+// Distinct from `Place`, which is the family-app geofence tied to a Circle.
+model Geofence {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  shape       String   @default("circle") // "circle" | "polygon"
+  lat         Float?   // center (circle)
+  lng         Float?
+  radius      Int?     // meters (circle)
+  polygon     Json?    // [[lng,lat], ...] (polygon)
+  webhookUrl  String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events GeofenceHit[]
+
+  @@index([userId, createdAt])
+}
+
+// Enter/exit events evaluated against an engine Geofence.
+model GeofenceHit {
+  id         String   @id @default(cuid())
+  geofenceId String
+  type       String // "enter" | "exit"
+  lat        Float
+  lng        Float
+  createdAt  DateTime @default(now())
+
+  geofence Geofence @relation(fields: [geofenceId], references: [id], onDelete: Cascade)
+
+  @@index([geofenceId, createdAt])
+}
